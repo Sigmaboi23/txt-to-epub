@@ -1,7 +1,7 @@
 /* Service worker: makes the app work offline once it has been opened.
    Strategy: serve from cache instantly, refresh the cache in the background
    (stale-while-revalidate). A new version shows up on the next launch. */
-const CACHE = 'txt2epub-af998a6ede';
+const CACHE = 'txt2epub-e7535f9f9b';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {

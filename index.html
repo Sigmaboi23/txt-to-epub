@@ -204,7 +204,9 @@ svg.ic { width: 20px; height: 20px; flex: none; }
 /* combined-mode file order list */
 .order { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .order li { display: flex; align-items: center; gap: 4px; background: var(--card-2); border-radius: 12px; padding: 2px 2px 2px 12px; }
-.order .n { font-variant-numeric: tabular-nums; color: var(--ink-3); font-size: 13px; width: 22px; }
+.order li { padding-left: 6px; }
+.pos-input { width: 46px; height: 40px; flex: none; margin-right: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); text-align: center; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); padding: 0; -webkit-appearance: none; appearance: none; }
+.pos-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .order .f { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .order .f small { display: block; color: var(--ink-3); font-size: 12px; }
 .order .bad .f { color: var(--bad); }
@@ -3308,6 +3310,7 @@ ${spine.join('\n')}
     const other = files.filter((f) => !isTextFile(f) && !isImageFile(f));
     if (other.length) toast(`Skipped ${plural(other.length, 'file')} that ${other.length === 1 ? 'isn’t' : 'aren’t'} .txt or an image: ${other.map((f) => f.name).join(', ')}`, 4500);
 
+    const added = [];
     for (const f of texts) {
       const b = {
         id: 'b' + nextId++,
@@ -3327,11 +3330,13 @@ ${spine.join('\n')}
         b.parseError = friendly(e);
         b.status = 'error';
       }
-      S.books.push(b);
+      added.push(b);
       if (texts.length > 3) await tick();
     }
-    // Chapter-per-file batches: keep them in natural order (Ch 2 before Ch 10)
-    if (texts.length > 1) S.books.sort((a, b) => a.fileName.localeCompare(b.fileName, undefined, { numeric: true, sensitivity: 'base' }));
+    // Chapter-per-file batches: sort the new files in natural order (Ch 2 before Ch 10),
+    // then add them after the existing ones so any manual order is kept
+    added.sort((a, b) => a.fileName.localeCompare(b.fileName, undefined, { numeric: true, sensitivity: 'base' }));
+    S.books.push(...added);
     invalidate(null);
     renderAll();
     if (images.length) await addCoverFiles(images);
@@ -3347,6 +3352,20 @@ ${spine.join('\n')}
     invalidate(null);
     renderAll();
     if (b) toast(`Removed ${b.fileName}`);
+  }
+
+  /** Move a file to a 0-based position; the others shift to make room. */
+  function moveBookTo(id, index) {
+    const i = S.books.findIndex((b) => b.id === id);
+    if (i < 0) return;
+    const j = Math.max(0, Math.min(S.books.length - 1, index));
+    if (i !== j) {
+      const [b] = S.books.splice(i, 1);
+      S.books.splice(j, 0, b);
+      invalidate(null);
+      toast(`Moved ${b.fileName} to position ${j + 1}`);
+    }
+    renderAll();
   }
 
   function moveBook(id, dir) {
@@ -3485,7 +3504,7 @@ ${spine.join('\n')}
     const m = metaForCombined();
     const C = S.combined;
     const files = S.books
-      .map((b, i) => `<li class="${b.parsed ? '' : 'bad'}" data-id="${b.id}"><span class="n">${i + 1}</span><span class="f">${esc(b.fileName)}<small>${b.parsed ? esc(`${b.parsed.hadHeadings ? plural(b.parsed.stats.chapters, 'chapter') : 'one chapter: ' + shorten(b.parsed.singleChapterTitle || b.parsed.title, 40)}`) : esc(b.parseError || '')}</small></span>
+      .map((b, i) => `<li class="${b.parsed ? '' : 'bad'}" data-id="${b.id}"><input class="pos-input" type="text" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" value="${i + 1}" aria-label="Position of ${esc(b.fileName)} (type a number to move it)" autocomplete="off"><span class="f">${esc(b.fileName)}<small>${b.parsed ? esc(`${b.parsed.hadHeadings ? plural(b.parsed.stats.chapters, 'chapter') : 'one chapter: ' + shorten(b.parsed.singleChapterTitle || b.parsed.title, 40)}`) : esc(b.parseError || '')}</small></span>
         <button type="button" class="icon-btn" data-action="up" aria-label="Move up" ${i === 0 ? 'disabled' : ''}><svg><use href="#i-up"/></svg></button>
         <button type="button" class="icon-btn" data-action="down" aria-label="Move down" ${i === S.books.length - 1 ? 'disabled' : ''}><svg><use href="#i-dn"/></svg></button>
         <button type="button" class="icon-btn" data-action="remove" aria-label="Remove"><svg><use href="#i-x"/></svg></button></li>`)
@@ -3504,7 +3523,7 @@ ${spine.join('\n')}
         </div>
       </div>
       ${actionsHtml(C)}
-      <details class="more" open><summary>Files, in reading order</summary><ol class="order">${files}</ol></details>
+      <details class="more" open><summary>Files, in reading order</summary><p class="hint small" style="margin:0 2px 4px">Tap a number and type a new one to move that file there (1 = first).</p><ol class="order">${files}</ol></details>
       ${p ? `<details class="more"><summary>Details &amp; chapters</summary>
         <div class="fields">
           <label class="field"><span>Author</span><input type="text" data-field="author" value="${esc(C.overrides.author || '')}" placeholder="${esc(m.author || 'Unknown')}" autocomplete="off"></label>
@@ -4013,6 +4032,12 @@ ${spine.join('\n')}
       renderActionBar();
     });
     $('bookList').addEventListener('change', (e) => {
+      if (e.target.classList.contains('pos-input')) {
+        const li = e.target.closest('li');
+        const n = parseInt(e.target.value.replace(/\D/g, ''), 10);
+        if (!li || !n) return renderBooks(); // empty or not a number: put the old number back
+        return moveBookTo(li.dataset.id, n - 1);
+      }
       const field = e.target.dataset.field;
       const card = e.target.closest('.book');
       if (!card || !field) return;
@@ -4038,8 +4063,12 @@ ${spine.join('\n')}
         if (S.settings.coverMode !== 'none') renderCovers();
       }
     });
+    // Tapping a position box selects its number, so typing replaces it straight away
+    $('bookList').addEventListener('focusin', (e) => {
+      if (e.target.classList.contains('pos-input')) setTimeout(() => e.target.select(), 0);
+    });
     $('bookList').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && e.target.classList.contains('title-input')) e.target.blur();
+      if (e.key === 'Enter' && (e.target.classList.contains('title-input') || e.target.classList.contains('pos-input'))) e.target.blur();
     });
     // Lazy chapter excerpts (toggle doesn't bubble, so listen while capturing)
     $('bookList').addEventListener(
@@ -4075,11 +4104,11 @@ ${spine.join('\n')}
 
     // Hide the sticky bar while typing (iOS keyboard pushes fixed elements around)
     document.addEventListener('focusin', (e) => {
-      if (e.target.matches('input[type=text], textarea, .title-input')) document.body.classList.add('typing');
+      if (e.target.matches('input[type=text], textarea, .title-input, .pos-input')) document.body.classList.add('typing');
     });
     document.addEventListener('focusout', () => setTimeout(() => {
       const a = document.activeElement;
-      if (!a || !a.matches('input[type=text], textarea, .title-input')) document.body.classList.remove('typing');
+      if (!a || !a.matches('input[type=text], textarea, .title-input, .pos-input')) document.body.classList.remove('typing');
     }, 50));
 
     // Drag and drop (desktop, iPad)
